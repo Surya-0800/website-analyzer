@@ -1,0 +1,16 @@
+{
+  "name": "website-analyzer",
+  "owner": {
+    "name": "Surya"
+  },
+  "metadata": {
+    "description": "Website Analyzer: design and motion analysis of reference websites."
+  },
+  "plugins": [
+    {
+      "name": "website-analyzer",
+      "source": "./",
+      "description": "Analyze a reference website's design and motion and get a reference report. Describes the design; never writes code."
+    }
+  ]
+}

@@ -57,7 +57,7 @@ The run stops a page that returns an HTTP error. If the site blocks automated br
 
 Read `<dir>/digest.md` in full. It condenses every measurement and lists the image paths. Then **look at the images**; numbers alone miss the feel:
 
-1. Each page's `first-screen-desktop.jpg` and every `section-NN-desktop.jpg`, plus its `-partN` files when a tall section was captured in parts. When the digest says the page was split into screen slices (horizontal, canvas or app-like layouts), name the real sections yourself from the slices and `full-desktop.jpg`.
+1. Each page's `first-screen-desktop.jpg` and every `section-NN-desktop.jpg`, plus its `-partN` files when a tall section was captured in parts. When the digest says the page was split into screen slices (horizontal, canvas or app-like layouts), name the real sections yourself from the slices and `full-desktop.jpg`. Items listed as "between sections" are content that sits between two blocks (narrow art, marquees, logo strips, icons); treat them as part of the page flow, often the tail of the section above. When the digest says the header is "the nav row inside a hero", the hero is the first section, not part of the header.
 2. `frames/load-sheet-*.jpg` (intro and loops, timestamped) and `frames/scroll-sheet-*.jpg` (one frame per second of the scroll video).
 3. `full-mobile.jpg`, `full-tablet.jpg` and `mobile-menu-open.jpg`.
 4. For any animation the digest describes vaguely, open the individual frames (`frames/load-NNN.jpg`, 100 ms apart, already aligned with the measured page times).

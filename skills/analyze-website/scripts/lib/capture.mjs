@@ -107,6 +107,62 @@ const findSections = () => {
     });
   blocks = split(blocks, 0);
 
+  // Content between two blocks that the size filter skipped (narrow art, short marquees, icons)
+  // becomes its own in-between item, so no stretch of the page goes without a screenshot.
+  const pageTop = (el) => box(el).top + sy;
+  const pageBot = (el) => box(el).bottom + sy;
+  const shown = (el) => {
+    const cs = getComputedStyle(el);
+    return cs.display !== 'none' && cs.visibility !== 'hidden' && cs.position !== 'fixed';
+  };
+  const inGap = (root, top, bot, avoid) => {
+    const out = [];
+    const walk = (el, d) => {
+      for (const k of el.children) {
+        const r = box(k);
+        if (r.height <= 0 || r.width <= 0 || !shown(k)) continue;
+        if (r.bottom + sy <= top + 4 || r.top + sy >= bot - 4) continue;
+        if (avoid.some((a) => a.contains(k))) continue;
+        if (avoid.some((a) => k.contains(a))) {
+          if (d < 10) walk(k, d + 1);
+          continue;
+        }
+        out.push(k);
+      }
+    };
+    walk(root, 0);
+    return out;
+  };
+  const common = (a, b) => {
+    if (!a || !b) return document.body;
+    for (let n = a.parentElement; n; n = n.parentElement) if (n.contains(b)) return n;
+    return document.body;
+  };
+  const GAP = 80;
+  const docH = document.documentElement.scrollHeight;
+  const withGaps = [];
+  for (let i = 0; i <= blocks.length; i++) {
+    const prev = blocks[i - 1] || null;
+    const next = blocks[i] || null;
+    if (!prev && !next) break;
+    const top = prev ? pageBot(prev) : 0;
+    const bot = next ? pageTop(next) : docH;
+    if (bot - top >= GAP) {
+      let members = inGap(common(prev, next), top, bot, [prev, next].filter(Boolean));
+      // The site header is reported on its own, not as content above the first section.
+      const NAV = 'header, nav, [role=banner], [role=navigation]';
+      if (!prev) members = members.filter((m) => !m.matches(NAV) && !(box(m).height < 260 && m.querySelector(NAV)));
+      // With nothing in it, a gap is usually just margin; only a tall one may hold background art.
+      if (members.length || bot - top >= Math.max(vh * 0.5, 300)) {
+        const mt = members.length ? Math.max(top, Math.min(...members.map(pageTop))) : top;
+        const mb = members.length ? Math.min(bot, Math.max(...members.map(pageBot))) : bot;
+        if (mb - mt >= GAP) withGaps.push({ gap: true, top: mt, bottom: mb, members, parent: common(prev, next) });
+      }
+    }
+    if (next) withGaps.push(next);
+  }
+  blocks = withGaps;
+
   const pathOf = (el) => {
     const p = [];
     for (let n = el; n && n !== document.body; n = n.parentElement) p.unshift([...n.parentElement.children].indexOf(n));
@@ -114,14 +170,29 @@ const findSections = () => {
   };
   const pick = [];
   const pageH = document.documentElement.scrollHeight;
-  const coveredH = blocks.reduce((a, b) => a + box(b).height, 0);
-  if (blocks.length && coveredH >= pageH * 0.3) {
-    for (const el of blocks.slice(0, 40)) {
+  const realBlocks = blocks.filter((b) => !b.gap);
+  if (realBlocks.length && blocks.reduce((a, b) => a + (b.gap ? 0 : box(b).height), 0) >= pageH * 0.3) {
+    const wa = window.__wa;
+    const desc = (el) => (wa ? wa.desc(el) : el.tagName.toLowerCase());
+    for (const el of blocks.slice(0, 48)) {
+      if (el.gap) {
+        const h = el.members.map((m) => (m.matches('h1, h2, h3') ? m : m.querySelector('h1, h2, h3'))).find(Boolean);
+        pick.push({
+          el: el.members.length ? `between sections: ${el.members.slice(0, 3).map(desc).join(', ')}${el.members.length > 3 ? ` +${el.members.length - 3} more` : ''}` : 'between sections (background only)',
+          tag: 'gap',
+          gap: true,
+          path: el.members.map(pathOf).join('+'),
+          top: Math.round(el.top),
+          height: Math.round(el.bottom - el.top),
+          heading: h ? h.textContent.trim().replace(/\s+/g, ' ').slice(0, 90) : '',
+          background: getComputedStyle(el.parent).backgroundColor,
+        });
+        continue;
+      }
       const r = box(el);
       const h = el.querySelector('h1, h2, h3');
-      const wa = window.__wa;
       pick.push({
-        el: wa ? wa.desc(el) : el.tagName.toLowerCase(),
+        el: desc(el),
         tag: el.tagName.toLowerCase(),
         path: pathOf(el),
         top: Math.round(r.top + sy),
@@ -143,11 +214,46 @@ const findSections = () => {
       pick.push({ el: 'screen slice', tag: 'slice', slice: true, top, height, heading: h ? h.textContent.trim().replace(/\s+/g, ' ').slice(0, 90) : '', background: '' });
     }
   }
-  // Sticky / fixed header as its own item.
-  const header = document.querySelector('header, [role=banner]');
+  // The site header (nav bar) as its own item. Only a header near the top of the page counts,
+  // and when a whole hero is wrapped in <header>, the nav row inside it is the header.
+  const near = (el) => {
+    const r = box(el);
+    return r.height > 0 && r.top + sy < 200 && r.width >= vw * 0.6 && !el.closest('article, aside, dialog, footer');
+  };
+  let header = [...document.querySelectorAll('header, [role=banner]')].find(near) || null;
+  if (!header) header = [...document.querySelectorAll('nav, [role=navigation]')].find((n) => near(n) && box(n).height < 200) || null;
   if (header) {
-    const cs = getComputedStyle(header);
-    pick.unshift({ el: 'header', tag: 'header', top: 0, height: Math.round(header.getBoundingClientRect().height), heading: 'Header / navigation', position: cs.position, isHeader: true });
+    const barMax = Math.max(vh * 0.35, 260);
+    let bar = header;
+    let inHero = false;
+    if (box(header).height > barMax) {
+      inHero = true;
+      const nav = header.querySelector('nav, [role=navigation]');
+      bar = null;
+      if (nav && box(nav).height > 0 && box(nav).height < barMax) {
+        bar = nav;
+        while (bar.parentElement && bar.parentElement !== header && box(bar.parentElement).height < 200) bar = bar.parentElement;
+      } else {
+        bar = [...header.querySelectorAll('*')].find((x) => {
+          const r = box(x);
+          return r.width >= vw * 0.6 && r.height >= 30 && r.height < 200 && x.querySelectorAll('a, button').length >= 2;
+        }) || null;
+      }
+    }
+    if (bar) {
+      const pos = getComputedStyle(bar).position;
+      const r = box(bar);
+      pick.unshift({
+        el: window.__wa ? window.__wa.desc(bar) : bar.tagName.toLowerCase(),
+        tag: bar.tagName.toLowerCase(),
+        top: Math.round(r.top + sy),
+        height: Math.round(r.height),
+        heading: 'Header / navigation',
+        position: pos === 'static' || pos === 'relative' ? getComputedStyle(header).position : pos,
+        inHero,
+        isHeader: true,
+      });
+    }
   }
   return pick;
 };
@@ -155,17 +261,30 @@ const findSections = () => {
 // Where the same elements sit at another width (by their child-index path).
 const rectsForPaths = (paths) => {
   const sy = scrollY;
-  return paths.map((p) => {
-    if (!p) return null;
+  const find = (p) => {
     let el = document.body;
     for (const i of p.split('/').map(Number)) {
       el = el && el.children[i];
       if (!el) return null;
     }
+    return el;
+  };
+  const rectOf = (el, min) => {
+    if (!el) return null;
     const r = el.getBoundingClientRect();
     const cs = getComputedStyle(el);
-    if (r.height < 40 || cs.display === 'none' || cs.visibility === 'hidden') return null;
-    return { top: Math.round(r.top + sy), height: Math.round(r.height) };
+    if (r.height < min || r.width <= 0 || cs.display === 'none' || cs.visibility === 'hidden') return null;
+    return { top: r.top + sy, bottom: r.bottom + sy };
+  };
+  return paths.map((p) => {
+    if (!p) return null;
+    // An in-between item is several elements: use the box around the ones still shown.
+    const rs = p.split('+').map((q) => rectOf(find(q), p.includes('+') ? 1 : 40)).filter(Boolean);
+    if (!rs.length) return null;
+    const top = Math.min(...rs.map((r) => r.top));
+    const bottom = Math.max(...rs.map((r) => r.bottom));
+    if (bottom - top < 40) return null;
+    return { top: Math.round(top), height: Math.round(bottom - top) };
   });
 };
 

@@ -149,7 +149,7 @@ export function writeDigest(out, meta) {
     L.push('', '## Sections', '');
     for (const s of c.sections || []) {
       if (s.isHeader) {
-        L.push(`- Header: position ${s.position}, ${s.height}px tall`);
+        L.push(`- Header: ${s.el} · position ${s.position}, ${s.height}px tall${s.inHero ? ' · this is the nav row inside a hero that is wrapped in <header>; the hero itself is listed as a section below' : ''}`);
         continue;
       }
       L.push(`- ${s.index}. ${s.heading ? `"${s.heading}"` : '(no heading)'} · ${s.el} · top ${s.top}px, ${s.height}px tall · bg ${toHex(s.background || '')} · shots: ${Object.entries(s.screenshot || {}).filter(([, v]) => v).map(([k, v]) => `${k.replace('Parts', ' continued')} ${[].concat(v).map(P).join(' + ')}`).join(', ')}`);

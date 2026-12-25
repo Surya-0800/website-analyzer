@@ -17,13 +17,16 @@ const tf = (t) => {
 const fromTo = (x) => `opacity ${x.from.opacity} → ${x.to.opacity}, transform ${tf(x.from.transform)} → ${tf(x.to.transform)}${x.from.clip || x.to.clip ? `, clip ${x.from.clip || 'none'} → ${x.to.clip || 'none'}` : ''}`;
 const ms = (v) => (typeof v === 'number' ? Math.round(v) + 'ms' : v);
 
-// Relative luminance contrast between two rgb() strings.
-const rgb = (s) => (s.match(/[\d.]+/g) || []).slice(0, 3).map(Number);
+// Relative luminance contrast between two rgb() strings. Other color formats are returned as written
+// (captures from 0.2.0 on are already converted to rgb in the browser).
+const isRgb = (s) => /^rgba?\(/.test(String(s || '').trim());
+const rgb = (s) => (String(s).match(/[\d.]+/g) || []).slice(0, 3).map(Number);
 const lum = ([r, g, b]) => {
   const f = (c) => ((c /= 255) <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
   return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
 };
 const contrast = (a, b) => {
+  if (!isRgb(a) || !isRgb(b)) return '?';
   try {
     const [x, y] = [lum(rgb(a)), lum(rgb(b))].sort((m, n) => n - m);
     return ((x + 0.05) / (y + 0.05)).toFixed(1);
@@ -33,6 +36,7 @@ const contrast = (a, b) => {
 };
 const toHex = (s) => {
   if (!s || /rgba\(0, 0, 0, 0\)|transparent/.test(s)) return 'transparent';
+  if (!isRgb(s)) return s;
   const v = rgb(s);
   if (v.length < 3) return s;
   const a = (s.match(/[\d.]+/g) || [])[3];
@@ -98,7 +102,16 @@ export function writeDigest(out, meta) {
   L.push('', 'Background colors (weighted by area):', list(d.colors?.background, (c) => `- ${toHex(c.value)} (${c.weight})`, 10));
   L.push('', 'Gradients:', list(d.colors?.gradients, (c) => `- ${c.value}`, 6));
   L.push('', 'Borders:', list(d.colors?.border, (c) => `- ${c.value} (${c.weight})`, 6));
-  if (d.a11y) L.push('', `Body text ${toHex(d.a11y.bodyColor)} on ${toHex(d.a11y.bodyBackground)}: contrast ${contrast(d.a11y.bodyColor, d.a11y.bodyBackground)}:1 (4.5 needed for body text)`);
+  if (d.a11y) {
+    const pairs = d.a11y.textPairs?.length ? d.a11y.textPairs : [{ color: d.a11y.bodyColor, background: d.a11y.bodyBackground, over: d.a11y.bodyBackgroundSource }];
+    L.push('', 'Body text contrast (paragraphs, against the first solid background behind them):');
+    for (const t of pairs)
+      L.push(
+        t.background
+          ? `- ${toHex(t.color)} on ${toHex(t.background)}: ${contrast(t.color, t.background)}:1${t.sample ? ` · "${t.sample.slice(0, 40)}"` : ''} (4.5 needed)`
+          : `- ${toHex(t.color)} over an ${t.over || 'image or gradient'}: contrast not measurable, check the screenshot${t.sample ? ` · "${t.sample.slice(0, 40)}"` : ''}`
+      );
+  }
   const vars = Object.entries(d.cssVariables || {});
   if (vars.length) L.push('', `CSS variables on :root (${vars.length}, first 40):`, ...vars.slice(0, 40).map(([k, v]) => `- ${k}: ${v}`));
   L.push('');
@@ -131,20 +144,21 @@ export function writeDigest(out, meta) {
     L.push(`---`, '', `# Page: ${p.slug} (${p.url})`, '');
     L.push(`Title: ${c.title || ''} · height ${c.pageHeight || '?'}px · first screen: ${P(c.screenshots?.firstScreen)}`);
     L.push(`Full page: desktop ${P(c.screenshots?.full?.desktop)} · tablet ${P(c.screenshots?.full?.tablet)} · mobile ${P(c.screenshots?.full?.mobile)}`);
-    if (c.responsive?.mobile) L.push(`Mobile: ${c.responsive.mobile.sectionCount} sections, horizontal overflow ${c.responsive.mobile.horizontalOverflow ? 'YES' : 'no'}, menu ${c.responsive.mobile.menu?.found ? `opens (${P(c.responsive.mobile.menu.screenshot)})` : 'toggle not found'}`);
+    if (c.sections?.some((s) => s.slice)) L.push('No vertical sections found (horizontal, canvas or app-like layout): the page is split into screen-height slices instead.');
+    if (c.responsive?.mobile) L.push(`Mobile: ${c.responsive.mobile.sectionsMatched ?? c.responsive.mobile.sectionCount} of ${(c.sections || []).filter((s) => !s.isHeader).length} sections found at this width, horizontal overflow ${c.responsive.mobile.horizontalOverflow ? 'YES' : 'no'}, menu ${c.responsive.mobile.menu?.found ? `opens (${P(c.responsive.mobile.menu.screenshot)})` : 'toggle not found'}`);
     L.push('', '## Sections', '');
     for (const s of c.sections || []) {
       if (s.isHeader) {
         L.push(`- Header: position ${s.position}, ${s.height}px tall`);
         continue;
       }
-      L.push(`- ${s.index}. ${s.heading ? `"${s.heading}"` : '(no heading)'} · ${s.el} · top ${s.top}px, ${s.height}px tall · bg ${toHex(s.background || '')} · shots: ${Object.entries(s.screenshot || {}).map(([k, v]) => `${k} ${P(v)}`).join(', ')}`);
+      L.push(`- ${s.index}. ${s.heading ? `"${s.heading}"` : '(no heading)'} · ${s.el} · top ${s.top}px, ${s.height}px tall · bg ${toHex(s.background || '')} · shots: ${Object.entries(s.screenshot || {}).filter(([, v]) => v).map(([k, v]) => `${k.replace('Parts', ' continued')} ${[].concat(v).map(P).join(' + ')}`).join(', ')}`);
     }
 
     L.push('', '## On load (no scrolling)', '');
-    L.push(`Video: ${P(la.video)} · contact sheets: ${(fr.load || []).map(P).join(', ') || 'none'} · frames every 100ms in ${P('frames/')}load-NNN.jpg (frame N ≈ ${'(N-1)'}×100ms)`);
+    L.push(`Video: ${P(la.video)} · contact sheets: ${(fr.load || []).map(P).join(', ') || 'none'} · ${fr.loadInfo?.frames ? `${fr.loadInfo.frames} frames every 100ms in ${P('frames/')}load-NNN.jpg (frame N ≈ (N-1)×100ms of page time; the raw video starts ${fr.loadInfo.startMs}ms earlier)` : 'no frames extracted'}`);
     if (la.preloaders?.length) L.push('', 'Preloader:', ...la.preloaders.map((x) => `- ${x.el}: visible from ${x.visibleFrom}ms, gone at ${x.goneAt}ms (${x.how})`));
-    L.push('', 'Entrances (start → end ms, measured every 100ms):', list(la.entrances, (e) => `- ${e.start}→${e.end}ms · ${e.what} · ${e.el}${e.text ? ` "${e.text.slice(0, 40)}"` : ''} · ${fromTo(e)}`, 30));
+    L.push('', 'Entrances (start → end ms, measured every 100ms):', list(la.entrances, (e) => `- ${e.start}→${e.end}ms · ${e.what} · ${e.el}${e.text ? ` "${e.text.slice(0, 40)}"` : ''} · ${fromTo(e)}${e.carries ? ` · +${e.carries} child element(s) move with it` : ''}`, 30));
     if (la.staggers?.length) L.push('', 'Staggered groups:', ...la.staggers.map((s) => `- ${s.count}× ${s.what} in ${s.parent}, about ${s.approxStepMs}ms apart, from ${s.firstStart}ms`));
     L.push('', 'Loops:', list(la.loops, (l) => `- ${l.kind} · ${l.el}${l.pxPerSecond ? ` · ${l.pxPerSecond}px/s ${l.direction}` : ''}${l.degPerSecond ? ` · ${l.degPerSecond}°/s` : ''}${l.amplitudePx ? ` · ±${l.amplitudePx}px, period ≈${l.approxPeriodMs}ms` : ''}`, 15));
     L.push('', 'Text effects:', list(la.text, textLine, 10));
@@ -183,7 +197,16 @@ export function writeDigest(out, meta) {
       L.push(`Custom cursor: ${mo.customCursor?.cssCursorNone ? 'system cursor hidden; ' : ''}${mo.customCursor?.followers?.length ? mo.customCursor.followers.map((f) => `${f.el} ${f.size.join('×')} follows the pointer`).join('; ') : 'none'}`);
       L.push('', 'Reacts to pointer position:', list(mo.mouseReactive, (r) => `- ${r.kind} · ${r.el} · ${r.direction}${r.maxShiftPx ? `, up to ${r.maxShiftPx}px` : ''}${r.values ? ` · ${r.values.join(' / ')}` : ''}`, 10));
       L.push('', 'Hover effects:', list(mo.hovers, (h) => `- ${h.tag} "${h.text}" (${h.el}): ${Object.entries(h.changes || {}).map(([k, v]) => `${k} ${v[0]} → ${v[1]}`).join('; ')}${h.child ? ` · child ${h.child.el}: ${Object.entries(h.child.changes).map(([k, v]) => `${k} ${v[0]} → ${v[1]}`).join('; ')}` : ''}${h.pseudo ? ` · pseudo ${JSON.stringify(h.pseudo)}` : ''}${h.magnetic ? ` · MAGNETIC ${h.magnetic.shiftPx}px` : ''} · transition ${h.transition}`, 25));
-      L.push('', 'Click toggles (menus, accordions, tabs):', list(mo.clicks, (k) => `- ${k.kind} "${k.text}" · ${P(k.screenshot)}${k.animations?.length ? ` · ${k.animations.map((a) => `${a.name} ${ms(a.duration)} ${a.easing}`).join(', ')}` : ''}`, 8));
+      const animSummary = (arr) => {
+        const m = new Map();
+        for (const a of arr) {
+          if (a.duration === 'auto') continue; // scroll-driven animations that are always running
+          const k = `${a.name || a.props?.join(',') || 'transition'} ${ms(a.duration)} ${a.easing && a.easing.length > 60 ? 'custom linear() curve' : a.easing}`;
+          m.set(k, (m.get(k) || 0) + 1);
+        }
+        return [...m].map(([k, n]) => (n > 1 ? `${k} ×${n}` : k)).join(', ');
+      };
+      L.push('', 'Click toggles (menus, accordions, tabs):', list(mo.clicks, (k) => { const a = animSummary(k.animations || []); return `- ${k.kind} "${k.text}" · ${P(k.screenshot)}${a ? ` · ${a}` : ''}`; }, 8));
     }
     L.push('');
   }

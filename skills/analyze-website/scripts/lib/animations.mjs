@@ -102,6 +102,8 @@ export function analyzeIdle(samples, described, { vw = 1440, vh = 900, infinite 
       const gone = lastPt.i < last - 2 || lastPt.r[5] < 0.05 || lastPt.r[9] === 0 || lastPt.r[1] - samples[lastPt.i].sy > vh - 5 || lastPt.r[1] + lastPt.r[4] - samples[lastPt.i].sy < 5;
       if (gone) {
         const goneAt = pts.find((p) => p.r[5] < 0.05 || p.r[9] === 0) || lastPt;
+        // Something that vanishes the moment it is seen is a swap, not a preloader.
+        if (goneAt.t - pts[0].t < 200) continue;
         preloaders.push({ id, el: d.el, visibleFrom: pts[0].t, goneAt: goneAt.t, how: lastPt.i < last - 2 ? 'removed from page' : lastPt.r[5] < 0.05 ? 'fades out' : 'slides away' });
         continue;
       }
@@ -170,6 +172,7 @@ export function analyzeIdle(samples, described, { vw = 1440, vh = 900, infinite 
         parent: d.parent,
         text: d.text,
         what: parts.join(' + ') || props.join(', '),
+        props,
         start: Math.max(0, ch[0].t - 100),
         end: ch[ch.length - 1].t,
         from: { opacity: a[5], transform: a[6] || 'none', clip: a[7] || undefined },
@@ -179,7 +182,36 @@ export function analyzeIdle(samples, described, { vw = 1440, vh = 900, infinite 
     }
   }
   entrances.sort((a, b) => a.start - b.start);
-  return { entrances, staggers: findStaggers(entrances), loops, text, removed: removed.slice(0, 30), preloaders };
+  const kept = dropCarried(entrances, described);
+  return { entrances: kept, staggers: findStaggers(kept), loops, text, removed: removed.slice(0, 30), preloaders };
+}
+
+// Children that only move because an ancestor animates (their own opacity and transform never
+// change) are not separate animations. Drop them and count them on the ancestor instead.
+const OWN = ['opacity', 'translate', 'scale', 'rotate', 'clip-path', 'visibility', 'text'];
+export function dropCarried(list, described) {
+  const own = (e) => (e.props || []).some((p) => OWN.includes(p));
+  const byId = new Map(list.map((e) => [e.id, e]));
+  const anc = (id) => (described[id] || {}).anc || 0;
+  const kept = [];
+  for (const e of list) {
+    if (!own(e)) {
+      let host = null;
+      for (let a = anc(e.id), n = 0; a && n < 40; a = anc(a), n++) {
+        const h = byId.get(a);
+        if (h && own(h) && h.start <= e.start + 100 && h.end + 100 >= e.start) {
+          host = h;
+          break;
+        }
+      }
+      if (host) {
+        host.carries = (host.carries || 0) + 1;
+        continue;
+      }
+    }
+    kept.push(e);
+  }
+  return kept;
 }
 
 // Siblings that start one after another at a steady step.
@@ -236,9 +268,12 @@ export async function captureLoad(browser, url, dir, { ms = 8000 } = {}) {
   fs.mkdirSync(videoDir, { recursive: true });
   const ctx = await newContext(browser, { width: WIDTHS.desktop, height: HEIGHTS.desktop, video: videoDir });
   const page = await ctx.newPage();
-  const started = Date.now();
+  const started = Date.now(); // the video starts about here
   await page.goto(url, { waitUntil: 'commit', timeout: 60000 });
   await page.waitForFunction(() => !!window.__wa && !!document.body, null, { timeout: 15000 }).catch(() => {});
+  // Measured times count from the page's own start, which comes later than the video's first frame.
+  const pageZero = await page.evaluate(() => performance.timeOrigin + (window.__wa ? window.__wa.t0 : 0)).catch(() => started);
+  const videoOffsetMs = Math.max(0, Math.round(pageZero - started));
   const { samples, animLog } = await sampleIdle(page, ms, { interval: 100 });
   const described = await page.evaluate(() => window.__wa.describeTracked()).catch(() => ({}));
   const mutations = await page.evaluate(() => window.__wa.mutations().slice(0, 400)).catch(() => []);
@@ -263,8 +298,8 @@ export async function captureLoad(browser, url, dir, { ms = 8000 } = {}) {
     url,
     sampledMs: ms,
     samplesTaken: samples.length,
-    videoOffsetMs: 0,
-    note: 'Times are milliseconds from navigation start. Video starts at navigation, so a frame at second N matches time N*1000.',
+    videoOffsetMs,
+    note: 'Times are milliseconds from page start. The raw video starts videoOffsetMs earlier; extracted frames and load contact sheets are already shifted to page time.',
     ...analysis,
     cssAndWebAnimations: uniqueAnims(animLog).slice(0, 120),
     gsapCalls: gsap,

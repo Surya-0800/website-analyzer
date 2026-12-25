@@ -4,7 +4,7 @@
 (() => {
   if (window.__wa) return;
   const t0 = performance.now();
-  const wa = (window.__wa = { mut: new Map(), gsap: [], canvases: [], tracked: 0, descs: {} });
+  const wa = (window.__wa = { mut: new Map(), gsap: [], canvases: [], tracked: 0, descs: {}, t0 });
   wa.now = () => Math.round(performance.now() - t0);
 
   // Short, readable element description: up to 3 levels, first 2 classes.
@@ -343,6 +343,11 @@
     return { t: wa.now(), sy: Math.round(sy), vh, vw: innerWidth, rows: out };
   };
   // Descriptions from tracking time, updated for elements still on the page (removed ones keep theirs).
+  // Nearest tracked ancestor: lets the analysis drop children that only ride along with an animated parent.
+  const trackedAncestor = (el) => {
+    for (let n = el.parentElement; n; n = n.parentElement) if (n.hasAttribute && n.hasAttribute('data-wa-id')) return +n.getAttribute('data-wa-id');
+    return 0;
+  };
   wa.describeTracked = () => {
     const o = { ...wa.descs };
     for (const el of document.querySelectorAll('[data-wa-id]')) {
@@ -352,6 +357,7 @@
         tag: el.tagName.toLowerCase(),
         position: cs.position,
         parent: el.parentElement ? desc(el.parentElement) : '',
+        anc: trackedAncestor(el),
         text: (el.textContent || '').trim().replace(/\s+/g, ' ').slice(0, 60),
       };
     }

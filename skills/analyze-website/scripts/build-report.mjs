@@ -70,8 +70,9 @@ const d = st.desktop || {};
 const rgb = (s) => (String(s).match(/[\d.]+/g) || []).map(Number);
 const hex = (s) => {
   if (!s || /rgba\(0, 0, 0, 0\)|transparent/.test(s)) return null;
+  if (!/^rgba?\(/.test(String(s).trim())) return null; // other formats cannot be turned into hex here
   const v = rgb(s);
-  if (v.length < 3) return s;
+  if (v.length < 3) return null;
   return '#' + v.slice(0, 3).map((c) => Math.round(c).toString(16).padStart(2, '0')).join('');
 };
 
@@ -160,7 +161,8 @@ for (const p of run.pages) {
     if (s.isHeader) continue;
     const n = secNotes.get(s.index) || {};
     const shots = s.screenshot || {};
-    pagesHtml += `<div class="sec"><div class="shots">${pic(path.join(p.dir, shots.desktop || ''), `Section ${s.index} desktop`, 'desk')}<div class="small-shots">${pic(path.join(p.dir, shots.tablet || ''), 'tablet', 'tab')}${pic(path.join(p.dir, shots.mobile || ''), 'mobile', 'mob')}</div></div>
+    const more = (shots.desktopParts || []).map((f, k) => pic(path.join(p.dir, f), `Section ${s.index} desktop, part ${k + 2}`, 'desk')).join('');
+    pagesHtml += `<div class="sec"><div class="shots">${pic(path.join(p.dir, shots.desktop || ''), `Section ${s.index} desktop`, 'desk')}${more}<div class="small-shots">${pic(path.join(p.dir, shots.tablet || ''), 'tablet', 'tab')}${pic(path.join(p.dir, shots.mobile || ''), 'mobile', 'mob')}</div></div>
       <div class="sec-notes"><h4>${s.index}. ${esc(n.name || s.heading || 'Section')}</h4>
       ${n.layout ? `<p><b>Layout</b> ${esc(n.layout)}</p>` : ''}${n.components ? `<p><b>Components</b> ${esc([].concat(n.components).join(', '))}</p>` : ''}${n.motion ? `<p><b>Motion</b> ${esc(n.motion)}</p>` : ''}${n.responsive ? `<p><b>Responsive</b> ${esc(n.responsive)}</p>` : ''}${n.notes ? `<p>${esc(n.notes)}</p>` : ''}</div></div>`;
   }

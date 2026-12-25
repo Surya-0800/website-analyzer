@@ -10,7 +10,7 @@
     {
       "name": "website-analyzer",
       "source": "./",
-      "description": "Analyze a reference website's design and motion and get a reference report. Describes the design; never writes code."
+      "description": "Analyze a reference website's design and motion, then get a reference report or a working multi-page replica site for your brand."
     }
   ]
 }

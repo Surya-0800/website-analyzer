@@ -183,7 +183,73 @@ export function analyzeIdle(samples, described, { vw = 1440, vh = 900, infinite 
   }
   entrances.sort((a, b) => a.start - b.start);
   const kept = dropCarried(entrances, described);
-  return { entrances: kept, staggers: findStaggers(kept), loops, text, removed: removed.slice(0, 30), preloaders };
+  return { entrances: kept, staggers: findStaggers(kept), loops: foldLoops(loops, described), text: foldText(text, described), removed: removed.slice(0, 30), preloaders };
+}
+
+// One moving strip is one loop. Children that only travel because a parent loops (their own
+// transform and opacity never change) are folded into the outermost looping ancestor, and marquee
+// entries left over that move the same way at the same speed (a strip whose track is not tracked)
+// collapse into one line.
+const MOVE_OWN = ['opacity', 'translate', 'scale', 'rotate', 'clip-path', 'visibility'];
+export function foldLoops(loops, described) {
+  const ownMove = (l) => (l.props || []).some((p) => MOVE_OWN.includes(p));
+  const byId = new Map(loops.map((l) => [l.id, l]));
+  const anc = (id) => (described[id] || {}).anc || 0;
+  const kept = [];
+  for (const l of loops) {
+    if (!ownMove(l) && !l.definedAs) {
+      let host = null;
+      for (let a = anc(l.id), n = 0; a && n < 40; a = anc(a), n++) if (byId.has(a)) host = byId.get(a);
+      if (host) {
+        host.carries = (host.carries || 0) + 1;
+        continue;
+      }
+    }
+    kept.push(l);
+  }
+  const out = [];
+  const same = new Map();
+  for (const l of kept) {
+    if (l.kind !== 'marquee / horizontal loop') {
+      out.push(l);
+      continue;
+    }
+    const key = `${l.direction}:${Math.round(l.pxPerSecond / 4)}`;
+    const first = same.get(key);
+    if (first) {
+      first.alsoMoving = (first.alsoMoving || 0) + 1 + (l.carries || 0);
+      continue;
+    }
+    same.set(key, l);
+    out.push(l);
+  }
+  // Identical siblings (same element description doing the same motion) print once, with a count.
+  const seen = new Map();
+  return out.filter((l) => {
+    const key = [l.kind, l.el, l.pxPerSecond, l.direction, l.degPerSecond, l.amplitudePx && Math.round(l.amplitudePx / 10)].join('|');
+    const first = seen.get(key);
+    if (first) {
+      first.count = (first.count || 1) + 1;
+      first.carries = (first.carries || 0) + (l.carries || 0) || undefined;
+      return false;
+    }
+    seen.set(key, l);
+    return true;
+  });
+}
+
+// A text effect is often seen twice: on the element and on a wrapper around it. Keep the outer one.
+export function foldText(text, described) {
+  const anc = (id) => (described[id] || {}).anc || 0;
+  const end = (t) => t.values[t.values.length - 1];
+  const byId = new Map(text.map((t) => [t.id, t]));
+  return text.filter((t) => {
+    for (let a = anc(t.id), n = 0; a && n < 40; a = anc(a), n++) {
+      const o = byId.get(a);
+      if (o && end(o) === end(t)) return false;
+    }
+    return true;
+  });
 }
 
 // Children that only move because an ancestor animates (their own opacity and transform never

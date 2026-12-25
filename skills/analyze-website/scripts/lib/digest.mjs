@@ -3,6 +3,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { readJson, parseTransform } from './util.mjs';
 
+// How many more elements a loop line stands for.
+const loopExtra = (l) => `${l.count > 1 ? ` · ×${l.count} identical elements` : ''}${l.carries ? ` · +${l.carries} child element(s) move with it` : ''}${l.alsoMoving ? ` · +${l.alsoMoving} more element(s) moving the same way at this speed` : ''}`;
 const fmtBytes = (n) => (n > 1e6 ? (n / 1e6).toFixed(1) + ' MB' : Math.round(n / 1e3) + ' KB');
 const list = (arr, fn, max = 12) => (arr && arr.length ? arr.slice(0, max).map(fn).join('\n') : '- none found');
 const tf = (t) => {
@@ -160,7 +162,7 @@ export function writeDigest(out, meta) {
     if (la.preloaders?.length) L.push('', 'Preloader:', ...la.preloaders.map((x) => `- ${x.el}: visible from ${x.visibleFrom}ms, gone at ${x.goneAt}ms (${x.how})`));
     L.push('', 'Entrances (start → end ms, measured every 100ms):', list(la.entrances, (e) => `- ${e.start}→${e.end}ms · ${e.what} · ${e.el}${e.text ? ` "${e.text.slice(0, 40)}"` : ''} · ${fromTo(e)}${e.carries ? ` · +${e.carries} child element(s) move with it` : ''}`, 30));
     if (la.staggers?.length) L.push('', 'Staggered groups:', ...la.staggers.map((s) => `- ${s.count}× ${s.what} in ${s.parent}, about ${s.approxStepMs}ms apart, from ${s.firstStart}ms`));
-    L.push('', 'Loops:', list(la.loops, (l) => `- ${l.kind} · ${l.el}${l.pxPerSecond ? ` · ${l.pxPerSecond}px/s ${l.direction}` : ''}${l.degPerSecond ? ` · ${l.degPerSecond}°/s` : ''}${l.amplitudePx ? ` · ±${l.amplitudePx}px, period ≈${l.approxPeriodMs}ms` : ''}`, 15));
+    L.push('', 'Loops:', list(la.loops, (l) => `- ${l.kind} · ${l.el}${l.pxPerSecond ? ` · ${l.pxPerSecond}px/s ${l.direction}` : ''}${l.degPerSecond ? ` · ${l.degPerSecond}°/s` : ''}${l.amplitudePx ? ` · ±${l.amplitudePx}px, period ≈${l.approxPeriodMs}ms` : ''}${loopExtra(l)}`, 15));
     L.push('', 'Text effects:', list(la.text, textLine, 10));
     L.push('', 'CSS / Web Animations seen during load (exact timing):', list(la.cssAndWebAnimations, (a) => `- ${a.kind} ${a.name} on ${a.el}: ${ms(a.duration)} delay ${ms(a.delay)} ${a.easing} ×${a.iterations} · ${a.props.join(', ')}`, 25));
     if (la.gsapCalls?.length) L.push('', 'GSAP calls recorded (for .from() the values are where it starts):', ...gsapLines(la.gsapCalls).slice(0, 30));
@@ -184,7 +186,7 @@ export function writeDigest(out, meta) {
     L.push('', 'Text effects while scrolling:', list(sc.text, textLine, 8));
     L.push('', 'In view, after scrolling stops (per section):');
     for (const v of sc.inView || []) {
-      L.push(`- Section ${v.section} "${v.heading || ''}" (scroll video ≈${v.videoSecond}s): ${[...v.loops.map((l) => `${l.kind} ${l.el}${l.pxPerSecond ? ` ${l.pxPerSecond}px/s` : ''}`), ...v.text.map((t) => `${t.kind} ${t.el} [${t.values.slice(0, 4).join(' → ')}]`), ...v.entrances.slice(0, 5).map((e) => `${e.what} ${e.el} ${e.end - e.start}ms`)].join('; ')}`);
+      L.push(`- Section ${v.section} "${v.heading || ''}" (scroll video ≈${v.videoSecond}s): ${[...v.loops.map((l) => `${l.kind} ${l.el}${l.pxPerSecond ? ` ${l.pxPerSecond}px/s` : ''}${loopExtra(l)}`), ...v.text.map((t) => `${t.kind} ${t.el} [${t.values.slice(0, 4).join(' → ')}]`), ...v.entrances.slice(0, 5).map((e) => `${e.what} ${e.el} ${e.end - e.start}ms`)].join('; ')}`);
     }
     if (!(sc.inView || []).length) L.push('- nothing extra');
     L.push('', 'ScrollTrigger instances:', list(sc.scrollTriggers, (s) => `- trigger ${s.trigger} start ${s.start} end ${s.end}${s.pin ? ` pin ${s.pin}` : ''}${s.scrub !== undefined ? ` scrub ${s.scrub}` : ''}${s.animationTargets?.length ? ` animates ${s.animationTargets.join(', ')}` : ''}`, 20));

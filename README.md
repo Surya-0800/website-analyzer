@@ -1,6 +1,6 @@
 # Website Analyzer
 
-A Claude plugin that studies a reference website the way a senior designer would and hands back a **reference report**: what the site looks like, how it is built, and how everything on it moves. It never writes code for you and never copies the site's code. You build in whatever language you choose.
+A Claude plugin that studies a reference website the way a senior designer would and hands back either a **reference report** (what the site looks like, how it is built, how everything on it moves) or a **working multi-page replica site** built for your own brand. It never copies the reference site's code, text or images.
 
 ## What it captures
 
@@ -16,10 +16,11 @@ A Claude plugin that studies a reference website the way a senior designer would
 | Design system | Fonts and sources, type scale per breakpoint, palette, spacing scale, radius, shadows, container and grid, breakpoints, easing curves, CSS variables |
 | Quality | Contrast, heading order, alt text, reduced-motion support, page weight |
 
-## Two modes
+## Three modes
 
 - **Reference**: what the site does and how it does it.
 - **Replicate for my project**: tell Claude about your project and your language or framework; the report adds a *For your project* section mapping each finding to your build, in words.
+- **Build a replica site**: give Claude your brand name and what it does. It captures the reference's key pages and builds the same number of pages with the same layout, type, colour and motion, written for your brand, checks every page at three widths, and publishes the site.
 
 ## Install
 
@@ -48,6 +49,10 @@ Ask Claude, for example:
 
 Claude picks the pages, shows you the list, runs the capture (about 2 to 4 minutes per page), looks at the screenshots and frames, and publishes the report.
 
+> Clone https://example.com for my company Acme Robotics, which sells warehouse robots.
+
+In Build mode Claude does the same capture, then lays out one page per captured page, builds each section from its screenshot and measurements, runs the site checker until every page passes, and publishes the site.
+
 ## Requirements
 
 - Node.js 18 or newer, with npm
@@ -66,15 +71,19 @@ node run.mjs https://example.com --pages https://example.com/,https://example.co
 node run.mjs https://example.com --quick                # home page, desktop only
 # then, with an analysis.json written into the output folder:
 node build-report.mjs website-analysis/example.com      # add --embed for one self-contained file
+# or, to build a replica site:
+node scaffold-site.mjs website-analysis/example.com --brand "Acme" --about "warehouse robots"
+node check-site.mjs website-analysis/example.com/site   # every page at 3 widths; fails until all sections are built
 ```
 
-Output folder: `digest.md` (everything condensed), per-page JSON files, `screens/`, `video/`, `frames/`, and `report/index.html`.
+Output folder: `digest.md` (everything condensed), per-page JSON files, `screens/`, `video/`, `frames/`, and `report/index.html`. Build mode adds `site/`: one HTML file per page, `assets/site.css` and `assets/site.js`, `plan.md`, and `_check/` with screenshots and reference-vs-built comparison sheets.
 
 ## Boundaries
 
 - Public pages only: it never signs in, submits forms, buys, or follows links away from the page. It only opens menus, accordions and tabs.
 - It declines cookie banners where a reject button exists, and stops if a site blocks automated browsers.
 - The report is a private design reference. Logos, copy, photos, video, animation files and paid fonts belong to their owners and are listed under *Assets to replace*.
+- A built site carries your brand, not the reference's: its words are written for you and its art is redrawn. Forms are left unconnected until you give an endpoint.
 
 ## Structure
 
@@ -86,6 +95,8 @@ skills/analyze-website/
     setup.mjs                  one-time setup and --check (any OS)
     run.mjs                    capture orchestrator
     build-report.mjs           report builder
+    scaffold-site.mjs          Build mode: pages, shared tokens, nav, section placeholders, plan.md
+    check-site.mjs             Build mode: every page at 3 widths, links, placeholders, comparison sheets
     lib/env.mjs                data folder, Playwright loading, launch errors
     lib/frames.mjs             frames and contact sheets, decoded in Chromium
     lib/listeners.js           in-page recorder (mutations, GSAP, animations, sampling)

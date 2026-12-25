@@ -22,7 +22,7 @@ import { captureMouse } from './lib/mouse.mjs';
 import { extractFrames } from './lib/frames.mjs';
 import { writeDigest } from './lib/digest.mjs';
 
-const VERSION = '0.2.1';
+const VERSION = '0.3.0';
 const USAGE = 'Usage: node run.mjs <url> [--out DIR] [--pick-only] [--pages URL,URL] [--max-pages 5] [--quick]';
 
 // Arguments: flags may come before or after the URL.

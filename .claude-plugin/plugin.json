@@ -1,18 +1,21 @@
 {
   "name": "website-analyzer",
-  "version": "0.2.1",
-  "description": "Analyze a reference website's design and motion: screenshots of every section at three widths, scroll and load animations, hover and cursor effects, fonts, colors, spacing and layout across 3 to 5 key pages, delivered as a reference report. Describes the design; never writes code.",
+  "version": "0.3.0",
+  "description": "Analyze a reference website's design and motion across 3 to 5 key pages (screenshots of every section at three widths, scroll, load, hover and cursor motion, fonts, colors, spacing, layout), then deliver a reference report or build a working multi-page replica site for your own brand.",
   "author": {
     "name": "Surya"
   },
   "repository": "https://github.com/Surya-0800/website-analyzer",
   "keywords": [
-    "design",
-    "web design",
     "animation",
+    "clone",
+    "design",
+    "design system",
     "motion",
     "reference",
+    "replica",
+    "web design",
     "website analysis",
-    "design system"
+    "website builder"
   ]
 }

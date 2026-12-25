@@ -23,13 +23,22 @@ A Claude plugin that studies a reference website the way a senior designer would
 
 ## Install
 
-In Claude Code:
+In Claude Code, add the marketplace and install the plugin:
 
 ```
-/plugin install website-analyzer --marketplace Surya-0800/website-analyzer
+/plugin marketplace add Surya-0800/website-analyzer
+/plugin install website-analyzer@website-analyzer
 ```
 
-Or add the marketplace first with `/plugin marketplace add Surya-0800/website-analyzer`, then install `website-analyzer` from it.
+The first time you use it, Claude runs a one-time setup that downloads Playwright and its Chromium (about 150 MB). They go into a per-user folder, so plugin updates do not download them again:
+
+| OS | Folder |
+|---|---|
+| macOS | `~/Library/Caches/website-analyzer` |
+| Linux | `$XDG_CACHE_HOME/website-analyzer` (default `~/.cache/website-analyzer`) |
+| Windows | `%LOCALAPPDATA%\website-analyzer` |
+
+Set `WEBSITE_ANALYZER_HOME` to use another folder.
 
 ## Using it
 
@@ -41,22 +50,22 @@ Claude picks the pages, shows you the list, runs the capture (about 2 to 4 minut
 
 ## Requirements
 
-- Node.js 18 or newer
-- Playwright's Chromium: installed on first run (`npm install && npx playwright install chromium` in `skills/analyze-website/scripts`)
-- ffmpeg, for video frames and contact sheets (optional but recommended)
+- Node.js 18 or newer, with npm
+- Internet access to the site you analyze, and to npm and Playwright's download server for the one-time setup
+- macOS, Linux or Windows. On a minimal Linux install Chromium may need system libraries: `npx playwright install-deps chromium` (needs sudo)
 
-The capture needs normal internet access, so run it where Claude can reach the site (for example Claude Code on your own machine).
+Nothing else: video frames and contact sheets are decoded by the same Chromium, so ffmpeg is not needed.
 
 ## Running the scripts yourself
 
 ```bash
 cd skills/analyze-website/scripts
-npm install && npx playwright install chromium
+node setup.mjs                                          # once per machine; --check only reports
 node run.mjs https://example.com --pick-only            # see which pages it would capture
 node run.mjs https://example.com --pages https://example.com/,https://example.com/about
 node run.mjs https://example.com --quick                # home page, desktop only
 # then, with an analysis.json written into the output folder:
-node build-report.mjs website-analysis/example.com
+node build-report.mjs website-analysis/example.com      # add --embed for one self-contained file
 ```
 
 Output folder: `digest.md` (everything condensed), per-page JSON files, `screens/`, `video/`, `frames/`, and `report/index.html`.
@@ -74,9 +83,11 @@ Output folder: `digest.md` (everything condensed), per-page JSON files, `screens
 skills/analyze-website/
   SKILL.md                     how Claude runs the analysis
   scripts/
+    setup.mjs                  one-time setup and --check (any OS)
     run.mjs                    capture orchestrator
     build-report.mjs           report builder
-    frames.sh                  ffmpeg frames and contact sheets
+    lib/env.mjs                data folder, Playwright loading, launch errors
+    lib/frames.mjs             frames and contact sheets, decoded in Chromium
     lib/listeners.js           in-page recorder (mutations, GSAP, animations, sampling)
     lib/pick-pages.mjs         key-page selection
     lib/capture.mjs            DOM, assets, stack, sections, screenshots

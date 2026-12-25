@@ -12,6 +12,31 @@ const extractInPage = () => {
     return cs.display !== 'none' && cs.visibility !== 'hidden' && +cs.opacity > 0.05;
   };
   const count = (map, key, w = 1) => key && map.set(key, (map.get(key) || 0) + w);
+  // Any CSS color (lch, oklch, color(), named…) → rgb()/rgba() in sRGB, read back from a 1×1 canvas.
+  const cv = document.createElement('canvas');
+  cv.width = cv.height = 1;
+  const cx = cv.getContext('2d', { willReadFrequently: true });
+  const memo = new Map();
+  const rgb = (c) => {
+    if (!c || /^rgba?\(/.test(c)) return c;
+    if (memo.has(c)) return memo.get(c);
+    let v = c;
+    try {
+      cx.clearRect(0, 0, 1, 1);
+      cx.fillStyle = '#000';
+      cx.fillStyle = c;
+      cx.fillRect(0, 0, 1, 1);
+      const [r, g, b, a] = cx.getImageData(0, 0, 1, 1).data;
+      v = a === 255 ? `rgb(${r}, ${g}, ${b})` : `rgba(${r}, ${g}, ${b}, ${+(a / 255).toFixed(2)})`;
+    } catch {}
+    memo.set(c, v);
+    return v;
+  };
+  const alpha = (c) => {
+    const m = /rgba\([^,]+,[^,]+,[^,]+,\s*([\d.]+)\)/.exec(c || '');
+    return m ? +m[1] : c && c !== 'transparent' ? 1 : 0;
+  };
+  const decorative = (el) => !!el.closest('[aria-hidden="true"], [role="presentation"]');
   const top = (map, n = 20) => [...map.entries()].sort((a, b) => b[1] - a[1]).slice(0, n).map(([value, weight]) => ({ value, weight: Math.round(weight) }));
 
   // Typography by role.
@@ -19,15 +44,18 @@ const extractInPage = () => {
   const type = {};
   for (const [role, sel] of Object.entries(roles)) {
     const seen = new Map();
-    for (const el of [...document.querySelectorAll(sel)].filter(visible).slice(0, 60)) {
-      if (!(el.textContent || '').trim()) continue;
+    for (const el of [...document.querySelectorAll(sel)].filter((e) => visible(e) && !decorative(e)).slice(0, 80)) {
+      const txt = (el.textContent || '').trim();
+      if (!txt) continue;
       const cs = getComputedStyle(el);
       const key = [cs.fontFamily, cs.fontSize, cs.fontWeight, cs.lineHeight, cs.letterSpacing, cs.textTransform, cs.fontStyle].join('|');
-      const r = seen.get(key) || { fontFamily: cs.fontFamily, fontSize: cs.fontSize, fontWeight: cs.fontWeight, lineHeight: cs.lineHeight, letterSpacing: cs.letterSpacing, textTransform: cs.textTransform, fontStyle: cs.fontStyle, color: cs.color, count: 0, sample: el.textContent.trim().replace(/\s+/g, ' ').slice(0, 50) };
+      const r = seen.get(key) || { fontFamily: cs.fontFamily, fontSize: cs.fontSize, fontWeight: cs.fontWeight, lineHeight: cs.lineHeight, letterSpacing: cs.letterSpacing, textTransform: cs.textTransform, fontStyle: cs.fontStyle, color: rgb(cs.color), count: 0, chars: 0, sample: txt.replace(/\s+/g, ' ').slice(0, 50) };
       r.count++;
+      r.chars += Math.min(txt.length, 300);
       seen.set(key, r);
     }
-    const list = [...seen.values()].sort((a, b) => b.count - a.count).slice(0, 3);
+    // Rank by amount of text so a giant one-word decoration does not outrank the real body style.
+    const list = [...seen.values()].sort((a, b) => b.chars - a.chars || b.count - a.count).slice(0, 3);
     if (list.length) type[role] = list;
   }
 
@@ -44,12 +72,12 @@ const extractInPage = () => {
     const area = Math.min(r.width * r.height, vw * 2000);
     const hasText = [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim());
     if (hasText) {
-      count(colors, cs.color, (el.textContent || '').trim().length);
+      count(colors, rgb(cs.color), (el.textContent || '').trim().length);
       count(families, cs.fontFamily.split(',')[0].replace(/["']/g, '').trim(), 1);
     }
-    if (cs.backgroundColor !== 'rgba(0, 0, 0, 0)' && cs.backgroundColor !== 'transparent') count(bgs, cs.backgroundColor, area / 1000);
+    if (alpha(rgb(cs.backgroundColor)) > 0) count(bgs, rgb(cs.backgroundColor), area / 1000);
     if (cs.backgroundImage.includes('gradient')) count(gradients, cs.backgroundImage.slice(0, 220), 1);
-    if (parseFloat(cs.borderTopWidth) > 0 && cs.borderTopStyle !== 'none') count(borders, `${cs.borderTopWidth} ${cs.borderTopStyle} ${cs.borderTopColor}`, 1);
+    if (parseFloat(cs.borderTopWidth) > 0 && cs.borderTopStyle !== 'none') count(borders, `${cs.borderTopWidth} ${cs.borderTopStyle} ${rgb(cs.borderTopColor)}`, 1);
     for (const p of ['paddingTop', 'paddingBottom', 'paddingLeft', 'marginTop', 'marginBottom']) {
       const v = parseFloat(cs[p]);
       if (v > 0) count(spacing, Math.round(v) + 'px', 1);
@@ -72,6 +100,29 @@ const extractInPage = () => {
     if (cs.position === 'fixed' && fixed.length < 10) fixed.push({ el: window.__wa ? window.__wa.desc(el) : el.tagName, w: Math.round(r.width), h: Math.round(r.height) });
   }
   const bodyCs = getComputedStyle(document.body);
+
+  // Body text contrast: take real paragraphs, then the first solid background behind each one.
+  const behind = (el) => {
+    for (let n = el; n && n.nodeType === 1; n = n.parentElement) {
+      const cs = getComputedStyle(n);
+      if (cs.backgroundImage && cs.backgroundImage !== 'none' && alpha(rgb(cs.backgroundColor)) < 0.5) return { color: null, over: 'image or gradient' };
+      const c = rgb(cs.backgroundColor);
+      if (alpha(c) >= 0.5) return { color: c, over: n === document.body ? 'body' : n === document.documentElement ? 'html' : 'element' };
+    }
+    return { color: 'rgb(255, 255, 255)', over: 'browser default (white)' };
+  };
+  const pairs = new Map();
+  const paras = [...document.querySelectorAll('main p, article p, section p, p')].filter((p) => visible(p) && !decorative(p) && (p.textContent || '').trim().length >= 40).slice(0, 40);
+  for (const p of paras) {
+    const bg = behind(p);
+    const key = rgb(getComputedStyle(p).color) + '|' + (bg.color || bg.over);
+    const e = pairs.get(key) || { color: rgb(getComputedStyle(p).color), background: bg.color, over: bg.over, chars: 0, sample: p.textContent.trim().replace(/\s+/g, ' ').slice(0, 50) };
+    e.chars += p.textContent.trim().length;
+    pairs.set(key, e);
+  }
+  const bodyText = [...pairs.values()].sort((a, b) => b.chars - a.chars);
+  const bodyBg = behind(document.body);
+  const mainPair = bodyText[0] || { color: rgb(bodyCs.color), background: bodyBg.color, over: bodyBg.over, sample: '' };
   if (bodyCs.cursor === 'none' || getComputedStyle(document.documentElement).cursor === 'none') cursorNone = true;
 
   // Contents of the main blocks: widest common content width.
@@ -122,8 +173,11 @@ const extractInPage = () => {
       headings: [...document.querySelectorAll('h1,h2,h3,h4,h5,h6')].slice(0, 60).map((h) => +h.tagName[1]),
       imagesWithoutAlt: [...document.images].filter((i) => !i.hasAttribute('alt')).length,
       images: document.images.length,
-      bodyColor: bodyCs.color,
-      bodyBackground: bodyCs.backgroundColor,
+      bodyColor: mainPair.color,
+      bodyBackground: mainPair.background || null,
+      bodyBackgroundSource: mainPair.over,
+      bodyTextSample: mainPair.sample,
+      textPairs: bodyText.slice(0, 4).map(({ color, background, over, sample }) => ({ color, background, over, sample })),
     },
   };
 };

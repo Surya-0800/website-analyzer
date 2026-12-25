@@ -7,17 +7,21 @@ description: Analyzes a reference website's design and motion and delivers a ref
 
 Capture a reference website in a real browser, measure its design system and every animation, then write a reference report the user can build from in any language. **Never write code for the user's site, and never copy the reference site's code into the report.** The report describes; the user builds.
 
-Scripts live in `${CLAUDE_PLUGIN_ROOT}/skills/analyze-website/scripts` (called `$S` below).
+`$S` below is the `scripts` folder next to this SKILL.md. Claude Code shows the skill's base directory when the skill loads; in a plugin install it is `${CLAUDE_PLUGIN_ROOT}/skills/analyze-website/scripts`. Quote the path in every command (it may contain spaces), and use the same `node` commands on macOS, Linux and Windows.
 
-## 1. Check the tools (first run only)
+## 1. Check the tools
 
 ```bash
-cd "$S" && [ -d node_modules/playwright ] || npm install --silent
-npx playwright install chromium   # skip if a Chromium for Playwright is already installed
-command -v ffmpeg || echo "ffmpeg missing"
+node "$S/setup.mjs" --check
 ```
 
-If ffmpeg is missing, the capture still works but without video frames and contact sheets. Tell the user once (`brew install ffmpeg`, `apt install ffmpeg` or `winget install ffmpeg`) and carry on.
+It prints one JSON line. If `ok` is true, go on. Otherwise run the one-time setup, telling the user it downloads Playwright and its Chromium (about 150 MB, once per machine):
+
+```bash
+node "$S/setup.mjs"
+```
+
+Setup installs into a per-user folder (`dataDir` in the output) so plugin updates do not wipe it. If it still reports `problems`, show them to the user and stop: Node older than 18 (ask them to install a current Node), no network or a proxy blocking npm, or on Linux missing system libraries (give them the `npx playwright install-deps chromium` command; it needs sudo, so never run it yourself). A `warnings` entry about video means motion frames and contact sheets will be missing; everything else works, so mention it once and carry on. Nothing else needs installing: frames and contact sheets are made by the same Chromium.
 
 ## 2. Settle the mode
 
@@ -53,16 +57,17 @@ The run stops a page that returns an HTTP error. If the site blocks automated br
 
 Read `<dir>/digest.md` in full. It condenses every measurement and lists the image paths. Then **look at the images**; numbers alone miss the feel:
 
-1. Each page's `first-screen-desktop.jpg` and every `section-NN-desktop.jpg`.
+1. Each page's `first-screen-desktop.jpg` and every `section-NN-desktop.jpg`, plus its `-partN` files when a tall section was captured in parts. When the digest says the page was split into screen slices (horizontal, canvas or app-like layouts), name the real sections yourself from the slices and `full-desktop.jpg`.
 2. `frames/load-sheet-*.jpg` (intro and loops, timestamped) and `frames/scroll-sheet-*.jpg` (one frame per second of the scroll video).
 3. `full-mobile.jpg`, `full-tablet.jpg` and `mobile-menu-open.jpg`.
-4. For any animation the digest describes vaguely, open the individual frames (`frames/load-NNN.jpg`, 100 ms apart).
+4. For any animation the digest describes vaguely, open the individual frames (`frames/load-NNN.jpg`, 100 ms apart, already aligned with the measured page times).
 
 Interpret with `references/motion-patterns.md` (what each measurement means, how to name it, how to describe a rebuild) and `references/style-glossary.md` (naming the design style). Rules:
 
 - Report what was observed. Give measured numbers exactly; mark estimates with "about".
 - Prefer exact timing from the CSS/Web Animations and GSAP lines over the 100 ms sampled times.
-- Merge duplicates: one animation applied to 12 cards is one entry with a stagger, not 12.
+- Merge duplicates: one animation applied to 12 cards is one entry with a stagger, not 12. Child elements that only ride along with an animated parent are already folded in ("+N child elements move with it").
+- Contrast: the digest measures real paragraphs against the solid background behind them. Where it says text sits over an image or gradient, judge it from the screenshot.
 - When the digest and the images disagree, trust the images and say so.
 - Canvas and WebGL content cannot be measured: describe it from the frames and say it is an estimate.
 - Rebuild notes describe the technique in words. In Replicate mode name the matching approach in the user's stack (for example "a staggered fade-up using your framework's animation library"), still without code.

@@ -59,40 +59,89 @@ const detectInPage = () => {
   return { stack: [...new Set(stack)], libs: [...new Set(libs)], generator: gen, title: document.title, lang: html.lang, scripts: scripts.slice(0, 80) };
 };
 
+// Split the page into the blocks a designer would call sections.
+// Each block gets a `path` (child indexes from <body>) so the same element can be found at other widths.
 const findSections = () => {
   const vw = innerWidth;
+  const vh = innerHeight;
   const sy = scrollY;
-  const pick = [];
+  const box = (el) => el.getBoundingClientRect();
   const ok = (el) => {
-    const r = el.getBoundingClientRect();
+    const r = box(el);
     const cs = getComputedStyle(el);
     return r.height >= 120 && r.width >= vw * 0.6 && cs.display !== 'none' && cs.visibility !== 'hidden' && cs.position !== 'fixed';
   };
+  const kidsOf = (el) => [...el.children].filter(ok);
+  // Children stacked top to bottom (not side by side) and covering most of the parent.
+  const stacked = (parent, kids) => {
+    if (kids.length < 2) return false;
+    for (let i = 1; i < kids.length; i++) if (box(kids[i]).top < box(kids[i - 1]).bottom - 8) return false;
+    const covered = kids.reduce((a, k) => a + box(k).height, 0);
+    return covered >= box(parent).height * 0.6;
+  };
+  const down = (el) => {
+    for (let i = 0; i < 6; i++) {
+      const k = kidsOf(el);
+      if (k.length === 1) el = k[0];
+      else break;
+    }
+    return el;
+  };
   // Descend through single wrappers to the level where the page splits into blocks.
-  let level = document.body;
-  for (let i = 0; i < 6; i++) {
-    const kids = [...level.children].filter(ok);
-    if (kids.length === 1) level = kids[0];
-    else break;
-  }
-  let blocks = [...level.children].filter(ok);
+  const level = down(document.body);
+  let blocks = kidsOf(level);
   const main = level.querySelector(':scope > main') || (level.tagName === 'MAIN' ? level : null);
   if (main && main !== level) {
-    const inner = [...main.children].filter(ok);
+    const inner = kidsOf(down(main));
     if (inner.length > 1) blocks = blocks.flatMap((b) => (b === main ? inner : [b]));
   }
-  for (const el of blocks.slice(0, 30)) {
-    const r = el.getBoundingClientRect();
-    const h = el.querySelector('h1, h2, h3');
-    const wa = window.__wa;
-    pick.push({
-      el: wa ? wa.desc(el) : el.tagName.toLowerCase(),
-      tag: el.tagName.toLowerCase(),
-      top: Math.round(r.top + sy),
-      height: Math.round(r.height),
-      heading: h ? h.textContent.trim().replace(/\s+/g, ' ').slice(0, 90) : '',
-      background: getComputedStyle(el).backgroundColor,
+  if (blocks.length === 1) blocks = [down(blocks[0])];
+  // Split any block taller than about 1.5 screens into its stacked children, a few levels deep.
+  const tall = Math.max(vh * 1.5, 1400);
+  const split = (list, depth) =>
+    list.flatMap((b) => {
+      if (depth >= 5 || box(b).height < tall) return [b];
+      const inner = down(b);
+      const kids = kidsOf(inner);
+      return stacked(inner, kids) ? split(kids, depth + 1) : [b];
     });
+  blocks = split(blocks, 0);
+
+  const pathOf = (el) => {
+    const p = [];
+    for (let n = el; n && n !== document.body; n = n.parentElement) p.unshift([...n.parentElement.children].indexOf(n));
+    return p.join('/');
+  };
+  const pick = [];
+  const pageH = document.documentElement.scrollHeight;
+  const coveredH = blocks.reduce((a, b) => a + box(b).height, 0);
+  if (blocks.length && coveredH >= pageH * 0.3) {
+    for (const el of blocks.slice(0, 40)) {
+      const r = box(el);
+      const h = el.querySelector('h1, h2, h3');
+      const wa = window.__wa;
+      pick.push({
+        el: wa ? wa.desc(el) : el.tagName.toLowerCase(),
+        tag: el.tagName.toLowerCase(),
+        path: pathOf(el),
+        top: Math.round(r.top + sy),
+        height: Math.round(r.height),
+        heading: h ? h.textContent.trim().replace(/\s+/g, ' ').slice(0, 90) : '',
+        background: getComputedStyle(el).backgroundColor,
+      });
+    }
+  } else {
+    // No vertical sections (horizontal, canvas or app-like layouts): use screen-height slices.
+    const step = Math.round(vh * 1.5);
+    for (let top = 0; top < pageH && pick.length < 12; top += step) {
+      const height = Math.min(step, pageH - top);
+      if (height < 120) break;
+      const h = [...document.querySelectorAll('h1, h2, h3')].find((x) => {
+        const r = box(x);
+        return r.height > 0 && r.top + sy >= top && r.top + sy < top + height;
+      });
+      pick.push({ el: 'screen slice', tag: 'slice', slice: true, top, height, heading: h ? h.textContent.trim().replace(/\s+/g, ' ').slice(0, 90) : '', background: '' });
+    }
   }
   // Sticky / fixed header as its own item.
   const header = document.querySelector('header, [role=banner]');
@@ -102,6 +151,41 @@ const findSections = () => {
   }
   return pick;
 };
+
+// Where the same elements sit at another width (by their child-index path).
+const rectsForPaths = (paths) => {
+  const sy = scrollY;
+  return paths.map((p) => {
+    if (!p) return null;
+    let el = document.body;
+    for (const i of p.split('/').map(Number)) {
+      el = el && el.children[i];
+      if (!el) return null;
+    }
+    const r = el.getBoundingClientRect();
+    const cs = getComputedStyle(el);
+    if (r.height < 40 || cs.display === 'none' || cs.visibility === 'hidden') return null;
+    return { top: Math.round(r.top + sy), height: Math.round(r.height) };
+  });
+};
+
+// Screenshot a tall area as one or more parts of at most `maxH` px. Returns the files written.
+async function shootArea(page, dir, base, top, height, width, { maxH = 2400, maxParts = 6, quality = 72 } = {}) {
+  const files = [];
+  const pageH = await page.evaluate(() => document.documentElement.scrollHeight);
+  const end = Math.min(top + height, pageH);
+  for (let y = top, n = 1; y < end && n <= maxParts; y += maxH, n++) {
+    const h = Math.max(1, Math.min(maxH, end - y));
+    const file = `${base}${n > 1 ? `-part${n}` : ''}.jpg`;
+    const ok = await page
+      .screenshot({ path: path.join(dir, file), fullPage: true, type: 'jpeg', quality, clip: { x: 0, y, width, height: h } })
+      .then(() => true)
+      .catch(() => false);
+    if (ok) files.push(file);
+    if (h < maxH) break;
+  }
+  return files;
+}
 
 export async function capturePage(browser, url, dir, { quick = false } = {}) {
   fs.mkdirSync(path.join(dir, 'screens'), { recursive: true });
@@ -116,6 +200,7 @@ export async function capturePage(browser, url, dir, { quick = false } = {}) {
       const headers = res.headers();
       const item = { url: res.url().slice(0, 300), type, status: res.status(), mime: headers['content-type'] || '', size: +(headers['content-length'] || 0) };
       network.push(item);
+      if (!item.size) req.sizes().then((z) => (item.size = z.responseBodySize || 0)).catch(() => {});
       if (type === 'stylesheet' && res.status() < 400) {
         const body = await res.text().catch(() => '');
         if (!item.size) item.size = body.length;
@@ -146,11 +231,10 @@ export async function capturePage(browser, url, dir, { quick = false } = {}) {
   let i = 0;
   for (const s of sections) {
     if (s.isHeader) continue;
-    const file = `screens/section-${String(++i).padStart(2, '0')}-desktop.jpg`;
-    const clipH = Math.min(s.height, 2400);
-    await page.screenshot({ path: path.join(dir, file), fullPage: true, type: 'jpeg', quality: 72, clip: { x: 0, y: s.top, width: WIDTHS.desktop, height: Math.max(clipH, 1) } }).catch(() => {});
-    s.screenshot = { desktop: file };
-    s.index = i;
+    s.index = ++i;
+    const files = await shootArea(page, dir, `screens/section-${String(i).padStart(2, '0')}-desktop`, s.top, s.height, WIDTHS.desktop);
+    s.screenshot = { desktop: files[0] || null };
+    if (files.length > 1) s.screenshot.desktopParts = files.slice(1);
   }
   // First screen exactly as a visitor sees it.
   await page.evaluate(() => window.scrollTo(0, 0));
@@ -170,18 +254,21 @@ export async function capturePage(browser, url, dir, { quick = false } = {}) {
     shots.full[name] = `screens/full-${name}.jpg`;
     await p2.screenshot({ path: path.join(dir, shots.full[name]), fullPage: true, type: 'jpeg', quality: 65 }).catch(() => (shots.full[name] = null));
     const secs = await p2.evaluate(findSections);
-    let j = 0;
-    for (const s of secs) {
-      if (s.isHeader) continue;
-      j++;
-      const match = sections.find((d) => d.index === j);
-      if (!match) continue;
-      const file = `screens/section-${String(j).padStart(2, '0')}-${name}.jpg`;
-      await p2.screenshot({ path: path.join(dir, file), fullPage: true, type: 'jpeg', quality: 70, clip: { x: 0, y: s.top, width: WIDTHS[name], height: Math.max(Math.min(s.height, 3000), 1) } }).catch(() => {});
-      match.screenshot[name] = file;
+    const real = sections.filter((s) => !s.isHeader);
+    // Same element at this width when the layout keeps it; screen slices are matched in order.
+    const rects = await p2.evaluate(rectsForPaths, real.map((s) => s.path || ''));
+    const slices = secs.filter((s) => s.slice);
+    for (const [k, s] of real.entries()) {
+      const at = rects[k] || (s.slice ? slices[k] : null);
+      if (!at) continue;
+      const files = await shootArea(p2, dir, `screens/section-${String(s.index).padStart(2, '0')}-${name}`, at.top, at.height, WIDTHS[name], { maxH: 3000, maxParts: 3, quality: 70 });
+      if (!files.length) continue;
+      s.screenshot[name] = files[0];
+      if (files.length > 1) s.screenshot[name + 'Parts'] = files.slice(1);
     }
     responsive[name] = {
       sectionCount: secs.filter((s) => !s.isHeader).length,
+      sectionsMatched: real.filter((s) => s.screenshot[name]).length,
       pageHeight: await p2.evaluate(() => document.documentElement.scrollHeight),
       horizontalOverflow: await p2.evaluate(() => document.documentElement.scrollWidth > innerWidth + 2),
     };
